@@ -42,22 +42,32 @@ Project-specific hardware profile, toolchain constraints, repository layout, and
 - `common/cuda_utils.cuh` — Error checks, `GpuTimer`, `L2Flusher`, RNG, FP16/BF16 conversions, verification & roofline reporting
 - `tools/device_probe.cu` — Measures live GPU specs, empirical D2D bandwidth, and cuBLAS FP32/FP16 TFLOP/s
 - `problems/<NN_name>/` — Practice workspace for the user (`README.md`, `HINTS.md`, starter `kernel.cu`, harness `main.cu`)
-- `solutions/<NN_name>/kernel.cu` — Separate reference solutions (compiled against `problems/<NN_name>/main.cu` via `SOL=1`)
+- `solutions/<NN_name>/` — Separate reference solutions (`kernel.cu`, compiled against `problems/<NN_name>/main.cu` via `SOL=1`) and deep-dive explanations (`WALKTHROUGH.md`, indexed in `solutions/README.md`)
 
 ## Build & Verification Commands
 
 - Hardware probe: `make probe`
 - Build & run starter: `make run P=01_elementwise_vec_add ARGS="--version 0"`
 - Build & run reference solution: `make run P=01_elementwise_vec_add SOL=1 ARGS="--version 0"`
-- Inspect registers/SMEM/SASS: `make ptx P=08_gemm_fp32`
+- Inspect registers/SMEM/SASS: `make ptx P=08_gemm_fp32` (add `SOL=1` for reference solution)
 - Build all starters: `make build-all`
 - Test all reference solutions: `make test-solutions`
 
+## Empirical `sm_86` Findings & Reference Status
+
+- **Verification status**: All 14 reference solutions pass `make test-solutions` and are documented with `ptxas`/SASS breakdowns and live benchmarks in `solutions/<NN_name>/WALKTHROUGH.md` (indexed in `solutions/README.md`).
+- **Measured P8/battery baselines (`make probe`)**: `20.54 GB/s` D2D (`~21.58 GB/s` pure read), `1.35–1.73 TFLOP/s` cuBLAS FP32, `4.62–5.27 TFLOP/s` cuBLAS FP16-TC. In P8 mode, DRAM pin bandwidth masks L2/SMEM-only regressions (e.g., `02_transpose` bank conflicts); verify bank conflicts via `ncu` or AC boost mode.
+- **Verified `ptxas`/occupancy traps**:
+  - **40-register cliff (100% occupancy)**: `<= 40` regs/thread keeps all 48 warps/SM active (`01`–`07`, `10`, `13`, `14` all achieve 100% occupancy even with `8–16 KiB` SMEM row caching).
+  - **128-register cliff (256-thread GEMM blocks)**: Crossing 128 regs cuts occupancy in half (`1` vs `2` blocks/SM). Seen in `08_gemm_fp32` (`v2` 168 regs -> `v3`/`v4` 127/123 regs) and `09_gemm_fp16_tc` (`v2` uses `__launch_bounds__(256, 2)` to hold 128 regs with 0 spills).
+  - **Local stack frames (`lmem`)**: Indexing per-thread arrays with runtime bounds forces stack allocation (`11_flash_attention` `v0`: `256 B` stack -> `0 B` in `v1`; `12_flash_decoding_kv_cache` `v2`: `320 B` stack due to runtime `group = H_q / H_kv`, fixable by templating on `GROUP`).
+  - **2 MiB L2 CTA raster thrashing**: At `4096³`, `09_gemm_fp16_tc` `v2` matches/beats cuBLAS at `2048³` but drops to `~60%` of cuBLAS at `4096³` without 2D CTA L2 swizzling.
+
 ## Tutoring & Assistance Guidelines
 
-1. **Do not spoil `solutions/`** unless the user explicitly asks to see a solution or compare against one.
+1. **Do not spoil `solutions/`** (neither `solutions/*/kernel.cu` nor `solutions/*/WALKTHROUGH.md` / `solutions/README.md`) unless the user explicitly asks to see a solution, walkthrough, or comparison.
 2. When the user is stuck on a problem in `problems/<NN_name>/`, guide them progressively using `HINTS.md` (Level 1 -> Level 2 -> Level 3) before showing concrete code.
 3. Always ground performance advice in this GPU's roofline:
    - Memory-bound kernels (`01`–`07`, `10`, `12`, `13`, `14`): evaluate by achieved GB/s vs 176.03 GB/s (and empirical `device_probe` D2D ceiling).
    - Compute-bound kernels (`08`, `09`, `11`): evaluate by achieved TFLOP/s vs cuBLAS / theoretical peak.
-4. Watch `sm_86` occupancy traps: 48 warps/SM (not 64) and 100 KiB SMEM/SM (48 KiB default/block without `cudaFuncSetAttribute`).
+4. Watch `sm_86` occupancy traps: 48 warps/SM (not 64), 100 KiB SMEM/SM (48 KiB default/block without `cudaFuncSetAttribute`), and the 40/128-register occupancy cliffs.

@@ -17,7 +17,7 @@ Covers memory-bound fundamentals, non-matmul normalization/activation kernels, F
    make run P=01_elementwise_vec_add ARGS="--version 0"
    ```
 3. **Stuck?** Read `problems/<P>/HINTS.md` progressively (Level 1 -> Level 2 -> Level 3).
-4. **Compare against the reference solution** (kept separately under `solutions/`):
+4. **Compare against the reference solution & walkthrough** (kept separately under `solutions/`, see [`solutions/README.md`](solutions/README.md) and `solutions/<P>/WALKTHROUGH.md`):
    ```bash
    make run P=01_elementwise_vec_add SOL=1 ARGS="--version 2"
    ```
